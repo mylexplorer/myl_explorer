@@ -69,7 +69,7 @@ header::after{content:'';position:absolute;left:0;right:0;bottom:-1px;height:1px
 .sec-hdr .arrow{font-size:.55rem;transition:transform .2s;color:var(--faint)}
 .sec-hdr.open .arrow{transform:rotate(90deg);color:var(--c)}
 #sec-hdr-blog{--c:#8b7cf6} #sec-hdr-casa{--c:#f59e0b} #sec-hdr-cdnmap{--c:#fb923c}
-#sec-hdr-gorila{--c:#22d3ee} #sec-hdr-serena{--c:#f87171} #sec-hdr-fb{--c:#3b82f6} #sec-hdr-cdn{--c:#a78bfa}
+#sec-hdr-gorila{--c:#22d3ee} #sec-hdr-serena{--c:#f87171} #sec-hdr-tor{--c:#e2b04a} #sec-hdr-fb{--c:#3b82f6} #sec-hdr-cdn{--c:#a78bfa}
 #sec-hdr-radar{--c:#facc15} #sec-hdr-enum{--c:#c084fc} #sec-hdr-media{--c:#f472b6}
 #sec-hdr-mazos{--c:#34d399}
 .sec-content{display:none;margin:0 .5rem .35rem 1.05rem;padding:.2rem 0;border-left:1px solid var(--line)}
@@ -381,6 +381,21 @@ header::after{content:'';position:absolute;left:0;right:0;bottom:-1px;height:1px
         </div>
       </div>
 
+      <!-- ── TOR (catálogo oficial) SECTION ── -->
+      <div class="sec-hdr" id="sec-hdr-tor" onclick="toggleSec('tor')">
+        <span>TOR · Cartas oficiales</span><span class="arrow">▶</span>
+      </div>
+      <div class="sec-content" id="sec-tor">
+        <div style="display:flex;gap:.3rem;padding:.5rem .6rem">
+          <input class="enum-input" id="torUrl" placeholder="Pega URL de tor.myl.cl…"
+                 onkeydown="if(event.key==='Enter')torLocate()">
+          <button class="coll-btn" style="width:auto;margin:0" onclick="torLocate()">Ir</button>
+        </div>
+        <div id="torScroll">
+          <div style="padding:1rem;text-align:center;color:#4a5568;font-size:.75rem">Abre para cargar ediciones</div>
+        </div>
+      </div>
+
       <!-- ── MYLSERENA SECTION ── -->
       <div class="sec-hdr" id="sec-hdr-serena" onclick="toggleSec('serena')">
         <span>MylSerena</span><span class="arrow">▶</span>
@@ -402,7 +417,8 @@ header::after{content:'';position:absolute;left:0;right:0;bottom:-1px;height:1px
       </div>
       <div class="sec-content" id="sec-fb">
         <div style="display:flex;gap:.3rem;padding:.5rem .6rem">
-          <input id="fbPage" value="CartotecaMyL" title="Nombre de la página de Facebook"
+          <input id="fbPage" value="CartotecaMyL" placeholder="Página o URL de álbum/foto"
+                 title="Nombre de la página, o pega una URL de Facebook (página, álbum o foto) para ir directo"
                  style="flex:1;min-width:0;background:#1a202c;border:1px solid #2d3748;color:#e2e8f0;border-radius:4px;padding:.3rem .4rem;font-size:.75rem"
                  onkeydown="if(event.key==='Enter')loadFbAlbums()">
           <button class="coll-btn" style="width:auto;margin:0" onclick="loadFbAlbums()">Ver</button>
@@ -513,6 +529,11 @@ header::after{content:'';position:absolute;left:0;right:0;bottom:-1px;height:1px
         <span>Mazos.cl</span><span class="arrow">▶</span>
       </div>
       <div class="sec-content" id="sec-mazos">
+        <div style="display:flex;gap:.3rem;padding:.5rem .6rem">
+          <input class="enum-input" id="mazosUrl" placeholder="Pega URL de un producto…"
+                 onkeydown="if(event.key==='Enter')mazosLocate()">
+          <button class="coll-btn" style="width:auto;margin:0" onclick="mazosLocate()">Ir</button>
+        </div>
         <!-- Tabs (visible after catalog loads) -->
         <div id="mazosModeTabs" class="mode-tabs" style="display:none">
           <button id="mTabEd"   class="mode-tab active" onclick="setMazosMode('edition')">Ediciones</button>
@@ -739,6 +760,7 @@ function toggleSec(name) {
   if (name === 'media' && open) fillMediaSelectors();
   if (name === 'gorila' && open) gorilaInit();
   if (name === 'serena' && open) serenaInit();
+  if (name === 'tor' && open) torInit();
 }
 
 // ── BIBLIOTECA DE MEDIOS (todas las imágenes de un mes, por día) ──────────────
@@ -1189,7 +1211,7 @@ function selectGorila(ci, gi) {
   allImages = []; postGroups = []; selected.clear(); updateBadge();
   mazosShowControls(false);
   document.getElementById('btnSort').style.display = 'none';
-  renderGorilaSidebar(); renderSerenaSidebar(); renderBlogSidebar(); renderCasaSidebar();
+  renderGorilaSidebar(); renderSerenaSidebar(); renderBlogSidebar(); renderCasaSidebar(); renderTorSidebar();
   setBreadcrumb(gi < 0
     ? [{label: 'GorilaTCG', fn: "toggleSec('gorila')"}, {label: escHtml(c.title)}]
     : [{label: 'GorilaTCG', fn: "toggleSec('gorila')"},
@@ -1323,7 +1345,7 @@ function selectSerena(bi, ei, gi) {
   allImages = []; postGroups = []; selected.clear(); updateBadge();
   mazosShowControls(false);
   document.getElementById('btnSort').style.display = 'none';
-  renderSerenaSidebar(); renderGorilaSidebar(); renderBlogSidebar(); renderCasaSidebar();
+  renderSerenaSidebar(); renderGorilaSidebar(); renderBlogSidebar(); renderCasaSidebar(); renderTorSidebar();
   const crumbs = [{label: 'MylSerena', fn: "toggleSec('serena')"},
                   {label: escHtml(b.title), fn: `toggleSerenaBloque(${bi})`}];
   setBreadcrumb(gi < 0
@@ -1364,23 +1386,69 @@ async function serenaLocate() {
 }
 
 // ── FACEBOOK ──────────────────────────────────────
-let fbAlbums = [], fbActive = null, fbPageSlug = '', fbJob = null;
+let fbAlbums = [], fbActive = null, fbPageSlug = '', fbJob = null, fbAlbumsUpdated = '', fbAlbumsPage = '';
 
 function fbMsg(text, color='#4a5568') {
   document.getElementById('fbScroll').innerHTML =
     `<div style="padding:1rem;text-align:center;color:${color};font-size:.75rem">${escHtml(text)}</div>`;
 }
 
+const FB_NOT_PAGE = new Set(['media', 'photo', 'photo.php', 'photos', 'profile.php', 'groups',
+  'permalink.php', 'story.php', 'watch', 'share', 'p', 'pg']);
+
+// Entrada del campo: nombre de página o URL de Facebook (página, álbum o foto).
+// -> {page, set}  (set = 'a.123' si la URL apunta a un álbum o a una foto de uno)
+function parseFbInput(raw) {
+  raw = raw.trim();
+  if (!/facebook\.com|^https?:/i.test(raw)) return {page: raw.replace(/^@/, ''), set: null};
+  let u;
+  try { u = new URL(/^https?:/i.test(raw) ? raw : 'https://' + raw); } catch { return {page: raw, set: null}; }
+  const m = (u.searchParams.get('set') || '').match(/^a\.(\d+)/) || u.pathname.match(/\/a\.(\d+)/);
+  const first = decodeURIComponent(u.pathname.split('/').filter(Boolean)[0] || '');
+  const page = first && !FB_NOT_PAGE.has(first.toLowerCase()) ? first : '';
+  return {page, set: m ? `a.${m[1]}` : null};
+}
+
+function fbAgo(iso) {
+  if (!iso) return '';
+  const d = new Date(iso);
+  return d.toLocaleDateString('es-CL') + ' ' + d.toLocaleTimeString('es-CL', {hour: '2-digit', minute: '2-digit'});
+}
+
 async function loadFbAlbums(refresh=false) {
-  fbPageSlug = document.getElementById('fbPage').value.trim() || 'CartotecaMyL';
-  fbMsg('Abriendo Facebook y leyendo álbumes... (~20 s)');
+  const {page, set} = parseFbInput(document.getElementById('fbPage').value);
+  // Álbum sin página en la URL (ej. /media/set/?set=a.123): se guarda bajo la página actual
+  fbPageSlug = page || fbPageSlug || 'CartotecaMyL';
+  if (set) return openFbAlbumBySet(set);
+  fbMsg(refresh ? 'Abriendo Facebook y leyendo álbumes... (~20 s)' : 'Cargando álbumes...');
   try {
     const r = await fetch(`/api/fb/albums?page=${encodeURIComponent(fbPageSlug)}${refresh?'&refresh=1':''}`);
     const j = await r.json();
     if (!j.success) throw new Error(j.error);
-    fbAlbums = j.data;
+    fbAlbums = j.data; fbAlbumsUpdated = j.updated || ''; fbAlbumsPage = fbPageSlug;
     renderFbSidebar();
   } catch (e) { fbMsg(e.message, '#e53935'); }
+}
+
+// URL de álbum/foto pegada: abre ese álbum directo. Usa el mapa guardado para
+// el título si existe; si no, lo agrega a la lista con su id.
+async function openFbAlbumBySet(set) {
+  if (fbAlbumsPage !== fbPageSlug) { fbAlbums = []; fbAlbumsUpdated = ''; }
+  if (!fbAlbums.some(a => a.set === set)) {
+    try {   // solo el mapa guardado (cached=1): nunca abre Facebook aquí
+      const j = await (await fetch(`/api/fb/albums?cached=1&page=${encodeURIComponent(fbPageSlug)}`)).json();
+      if (j.success && j.data.length) { fbAlbums = j.data; fbAlbumsUpdated = j.updated || ''; }
+    } catch {}
+  }
+  fbAlbumsPage = fbPageSlug;
+  let i = fbAlbums.findIndex(a => a.set === set);
+  if (i < 0) {
+    fbAlbums.unshift({key: set, set, title: `Álbum ${set}`, folder: set.replace('.', '_'),
+                      href: `https://www.facebook.com/media/set/?set=${set}&type=3`, thumb: ''});
+    i = 0;
+  }
+  renderFbSidebar();
+  selectFbAlbum(i);
 }
 
 function renderFbSidebar() {
@@ -1388,7 +1456,8 @@ function renderFbSidebar() {
   document.getElementById('fbScroll').innerHTML = fbAlbums.map((a, i) => {
     const active = activeSource==='fb' && fbActive?.set === a.set ? 'active' : '';
     return `<button class="coll-btn ${active}" onclick="selectFbAlbum(${i})">${escHtml(a.title)}</button>`;
-  }).join('') + `<div style="padding:.4rem .6rem;font-size:.68rem"><a href="#" style="color:#4a5568"
+  }).join('') + `<div style="padding:.4rem .6rem;font-size:.68rem;color:#4a5568">
+     ${fbAlbumsUpdated ? `Mapa guardado ${escHtml(fbAgo(fbAlbumsUpdated))} · ` : ''}<a href="#" style="color:#4a5568"
      onclick="loadFbAlbums(true);return false">↻ recargar álbumes</a></div>`;
 }
 
@@ -1401,7 +1470,8 @@ async function selectFbAlbum(i, refresh=false) {
   renderFbSidebar(); renderCasaSidebar(); renderBlogSidebar();
   setBreadcrumb([{label: 'Facebook', fn:"toggleSec('fb')"}, {label: a.title}]);
   document.getElementById('mainTitle').textContent = a.title;
-  document.getElementById('mainSub').textContent   = 'Leyendo fotos del álbum (hace scroll en Facebook)...';
+  document.getElementById('mainSub').textContent   = refresh
+    ? 'Leyendo fotos del álbum (hace scroll en Facebook)...' : 'Cargando fotos del álbum...';
   document.getElementById('emptyState').style.display = 'none';
   document.getElementById('gridArea').style.display   = 'block';
   document.getElementById('imgGrid').innerHTML = Array(12).fill('<div class="skel"></div>').join('');
@@ -1421,8 +1491,11 @@ async function selectFbAlbum(i, refresh=false) {
     document.getElementById('imgGrid').innerHTML = '';
     const saved = j.data.filter(p => p.saved).length;
     addPostImages(escHtml(a.title), `${saved} ya en disco`, a.href, allImages);
-    document.getElementById('mainSub').textContent =
-      `${allImages.length} fotos · ${saved} ya descargadas (✓)`;
+    // Las miniaturas de Facebook vencen; el mapa (fbid/orden) sigue sirviendo para descargar
+    document.getElementById('mainSub').innerHTML =
+      `${allImages.length} fotos · ${saved} ya descargadas (✓) · mapa ${escHtml(fbAgo(j.updated))}` +
+      (j.thumbs_expired ? ' · <span style="color:#f59e0b">miniaturas vencidas</span>' : '') +
+      ` · <a href="#" style="color:#10b981" onclick="selectFbAlbum(${i}, true);return false">↻ recargar álbum</a>`;
     document.getElementById('btnAll').disabled = false;
     setStatus(`${allImages.length} fotos — ${a.title}`);
   } catch (e) {
@@ -1749,6 +1822,134 @@ function zipNameFor(viewLabel, fallback) {
     return zipSafe(name) || fallback;
   }
   return fallback;
+}
+
+// ── TOR (tor.myl.cl/cartas) ───────────────────────
+// Bloque → edición → tipo de carta. Las cartas vienen por número de edición y
+// se descargan como "038 - Nombre.png", así el ZIP queda en el orden del set.
+let torBloques = [], torEds = {}, torOpenB = null, torOpenEd = null, torActive = null;
+
+async function torInit() {
+  if (torBloques.length) return;
+  try {
+    const j = await (await fetch('/api/tor/bloques')).json();
+    torBloques = j.data || [];
+    if (!torBloques.length) throw new Error();
+    renderTorSidebar();
+  } catch (e) {
+    document.getElementById('torScroll').innerHTML =
+      '<div style="padding:1rem;text-align:center;color:#e53935;font-size:.75rem">Error cargando ediciones</div>';
+  }
+}
+
+function renderTorSidebar() {
+  const el = document.getElementById('torScroll');
+  if (!torBloques.length) return;       // sin abrir aún, o falló torInit (ya mostró el error)
+  const isAct = (slug, g) => activeSource === 'tor' && torActive?.slug === slug && torActive?.group === g;
+  el.innerHTML = torBloques.map((b, bi) => {
+    const openB = torOpenB === b.key;
+    const eds = !openB ? '' : b.editions.map((e, ei) => {
+      const open = torOpenEd === e.slug, ed = torEds[e.slug];
+      let inner = '';
+      if (open && ed === 'loading')
+        inner = '<div style="padding:.6rem 1.6rem;color:#4a5568;font-size:.72rem"><span class="m-loading"></span> Leyendo cartas…</div>';
+      else if (open && ed) {
+        const total = ed.groups.reduce((s, g) => s + g.images.length, 0);
+        inner = `<button class="month-btn ${isAct(e.slug, null) ? 'active' : ''}" onclick="selectTor(${bi}, ${ei}, -1)">
+            <span class="g-name"><b>Todas</b></span><span class="m-count">${total}</span></button>` +
+          ed.groups.map((g, gi) => `<button class="month-btn ${isAct(e.slug, g.name) ? 'active' : ''}"
+              onclick="selectTor(${bi}, ${ei}, ${gi})">
+            <span class="g-name">${escHtml(g.name)}</span><span class="m-count">${g.images.length}</span></button>`).join('');
+      }
+      return `<div class="year-row srn-ed">
+        <button class="year-btn ${open ? 'open' : ''}" title="${escHtml(e.title)}" onclick="toggleTorEd(${bi}, ${ei})">
+          <span>${escHtml(e.title)}</span><span class="arrow">▶</span></button>
+        <div class="months-wrap ${open ? 'open' : ''}">${inner}</div></div>`;
+    }).join('');
+    return `<div class="year-row">
+      <button class="year-btn ${openB ? 'open' : ''}" onclick="toggleTorBloque(${bi})">
+        <span>${escHtml(b.title)}</span><span class="m-count">${b.editions.length}</span></button>
+      <div class="months-wrap ${openB ? 'open' : ''}">${eds}</div></div>`;
+  }).join('');
+}
+
+async function loadTorEd(slug) {
+  if (torEds[slug] && torEds[slug] !== 'loading') return torEds[slug];
+  torEds[slug] = 'loading';
+  renderTorSidebar();
+  try {
+    const j = await (await fetch(`/api/tor/edition?slug=${encodeURIComponent(slug)}`)).json();
+    if (!j.success) throw new Error(j.error);
+    torEds[slug] = j.data;
+  } catch (e) {
+    delete torEds[slug];
+    toast('TOR: ' + (e.message || 'error'));
+  }
+  renderTorSidebar();
+  return torEds[slug];
+}
+
+function toggleTorBloque(bi) {
+  const key = torBloques[bi].key;
+  torOpenB = torOpenB === key ? null : key;
+  renderTorSidebar();
+}
+
+async function toggleTorEd(bi, ei) {
+  const slug = torBloques[bi].editions[ei].slug;
+  torOpenEd = torOpenEd === slug ? null : slug;
+  renderTorSidebar();
+  if (torOpenEd && await loadTorEd(slug)) selectTor(bi, ei, -1);
+}
+
+// gi = -1 → toda la edición (un separador por tipo de carta)
+function selectTor(bi, ei, gi) {
+  if (sse) { sse.close(); sse = null; }
+  const b = torBloques[bi], e = b.editions[ei], ed = torEds[e.slug];
+  if (!ed || ed === 'loading') return;
+  const groups = ed.groups, shown = gi < 0 ? groups : [groups[gi]];
+  const label = gi < 0 ? e.title : groups[gi].name;
+  activeSource = 'tor'; activeCasaColl = null;
+  torActive   = {slug: e.slug, group: gi < 0 ? null : groups[gi].name};
+  activeMonth = {year: 'tor', month: e.slug,
+                 label: gi < 0 ? ed.title : `${ed.title} - ${label}`,
+                 key: `tor_${e.slug}`};
+  allImages = []; postGroups = []; selected.clear(); updateBadge();
+  mazosShowControls(false);
+  document.getElementById('btnSort').style.display = 'none';
+  renderTorSidebar(); renderSerenaSidebar(); renderGorilaSidebar(); renderBlogSidebar(); renderCasaSidebar();
+  const crumbs = [{label: 'TOR', fn: "toggleSec('tor')"},
+                  {label: escHtml(b.title), fn: `toggleTorBloque(${bi})`}];
+  setBreadcrumb(gi < 0
+    ? [...crumbs, {label: escHtml(e.title)}]
+    : [...crumbs, {label: escHtml(e.title), fn: `selectTor(${bi}, ${ei}, -1)`}, {label: escHtml(label)}]);
+  document.getElementById('mainTitle').textContent = gi < 0 ? ed.title : `${ed.title} · ${label}`;
+  document.getElementById('emptyState').style.display = 'none';
+  document.getElementById('gridArea').style.display   = 'block';
+  document.getElementById('imgGrid').innerHTML = '';
+  shown.forEach(g => {
+    addPostImages(escHtml(g.name), '', '', g.images);
+    allImages.push(...g.images);
+  });
+  document.getElementById('mainSub').textContent = `${allImages.length} cartas` +
+    (gi < 0 ? ` en ${groups.length} tipos` : '') + (ed.release ? ` · salida ${ed.release}` : '');
+  document.getElementById('btnAll').disabled = !allImages.length;
+  setStatus(`${allImages.length} imágenes — ${label}`);
+}
+
+// tor.myl.cl/carta/{edición}/{carta} o /cartas/edicion/{edición} → abre la edición
+async function torLocate() {
+  const url = document.getElementById('torUrl').value.trim();
+  const m = url.match(/myl\.cl\/(?:carta|card)\/([^/?#]+)/) ||
+            url.match(/myl\.cl\/(?:cartas|cards)\/(?:[^/?#]+\/)*([^/?#]+)\/?(?:[?#]|$)/);
+  if (!m) { toast('No es una URL de carta o edición de tor.myl.cl'); return; }
+  const slug = decodeURIComponent(m[1]);
+  await torInit();
+  const bi = torBloques.findIndex(b => b.editions.some(e => e.slug === slug));
+  if (bi < 0) { toast('Esa edición no está en la lista de TOR'); return; }
+  const ei = torBloques[bi].editions.findIndex(e => e.slug === slug);
+  torOpenB = torBloques[bi].key; torOpenEd = slug;
+  if (await loadTorEd(slug)) selectTor(bi, ei, -1);
 }
 
 // ── DESCARGA ──────────────────────────────────────
@@ -2689,6 +2890,23 @@ function toggleProductBlock(slug) {
   renderProductTree();
 }
 
+// ── CARGAR PRODUCTO POR URL (https://mazos.cl/product/177/slug) ──────────────
+
+function mazosLocate() {
+  const url = document.getElementById('mazosUrl').value.trim();
+  const m = url.match(/\/product\/(\d+)(?:\/([^/?#\s]+))?/) || url.match(/^(\d+)$/);
+  if (!m) { toast('URL no válida: se espera mazos.cl/product/<id>/…'); return; }
+  const id = +m[1];
+  let gameSlug = '', name = '';
+  for (const blk of mazosProductBlocks) {
+    const p = blk.products.find(p => p.id === id);
+    if (p) { gameSlug = blk.slug; name = p.name; break; }
+  }
+  if (!name) name = m[2] ? decodeURIComponent(m[2]).replace(/-/g, ' ') : `Producto ${id}`;
+  if (mazosMode !== 'product') setMazosMode('product');
+  selectMazosProduct(id, name, gameSlug);
+}
+
 // ── CARGAR PRODUCTO ───────────────────────────────────────────────────────────
 
 async function selectMazosProduct(id, name, gameSlug) {
@@ -2733,6 +2951,7 @@ async function selectMazosProduct(id, name, gameSlug) {
     if (!j.success) throw new Error(j.error);
 
     mazosCurrentProd.slug = j.product.slug;
+    if (j.product.name) document.getElementById('mainTitle').textContent = j.product.name;
     mazosCards    = j.data;
     mazosFiltered = j.data;
 
