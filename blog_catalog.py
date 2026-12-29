@@ -60,6 +60,8 @@ class BlogCatalog:
         self._api   = wp_api
         self._path  = Path(path)
         self._lock  = threading.Lock()    # serializa syncs
+        self._start_lock = threading.Lock()
+        self._started = False
         self.data   = None                # se reemplaza entero (lectores sin lock)
         self.state  = {'syncing': False, 'last_sync': None, 'last_error': None,
                        'new_media': 0, 'new_posts': 0, 'rev': 0}
@@ -107,6 +109,12 @@ class BlogCatalog:
 
     # ── sincronización ────────────────────────────────────────────────────
     def start(self, every=SYNC_EVERY_SECS):
+        """Arranca el hilo de sync (una sola vez). Llamar ya dentro del worker, nunca
+        al importar: los hilos no sobreviven al fork de gunicorn --preload."""
+        with self._start_lock:
+            if self._started:
+                return
+            self._started = True
         def loop():
             while True:
                 self.sync()

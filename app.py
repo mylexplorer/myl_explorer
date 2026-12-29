@@ -86,8 +86,7 @@ def _host_ok(url):
 # Catálogo local del blog (solo URLs): las vistas del blog leen de aquí y se
 # sincroniza solo en segundo plano. Mientras no exista, se consulta en vivo.
 catalog = BlogCatalog(fetch_json, WP_API, Path(__file__).with_name('blog_catalog.json'))
-if os.environ.get('MYL_SYNC', '1') == '1':
-    catalog.start()      # sync al arrancar y luego cada 10 min (también bajo gunicorn)
+MYL_SYNC = os.environ.get('MYL_SYNC', '1') == '1'
 
 def fetch_shopify(url):
     """Fetch JSON from Shopify's public storefront API."""
@@ -438,6 +437,123 @@ def get_serena_edition(path):
     print(f"  MylSerena '{path}': {len(seen)} productos en {len(out)} grupos")
     return out
 
+# ── TOR (tor.myl.cl/cartas, catálogo oficial) ────────────────────────────────
+# Las ediciones salen del <select> de la vista (no hay endpoint de lista) y las
+# cartas de la API JSON. Imágenes: api.myl.cl/static/cards/{id_ed}/{edid}.png.
+TOR_VIEW = "https://tor.myl.cl/views/cards.html"
+TOR_API  = "https://api.myl.cl/cards"
+TOR_IMG  = "https://api.myl.cl/static/cards"
+TOR_BLOQUES = [  # (key, título, prefijos del <option>)
+    ('imp', 'Imperio (IMP)',          None),          # "75 - IMP - Chile Oculto"
+    ('fx',  'Furia Extendido (FX)',   ('FX', 'LBF')),
+    ('2b',  'Segundo Bloque (2B)',    ('2B',)),
+    ('pb',  'Primer Bloque (PB)',     ('PB',)),
+    ('pe',  'Primera Era (PE)',       ('PE',)),
+]
+TOR_SLUG = re.compile(r'[\w.\-]+')
+_TOR_MINUS = {'de', 'del', 'la', 'las', 'el', 'los', 'y', 'e', 'o', 'u', 'a', 'al', 'en',
+              'con', 'sin', 'por', 'para', 'un', 'una', 'su', 'sus', 'que', 'of', 'the'}
+cache_tor_bloques = None
+cache_tor = {}
+
+def _tor_get(url):
+    try:
+        req = urllib.request.Request(url, headers=HEADERS)
+        with urllib.request.urlopen(req, timeout=30) as r:
+            return r.read().decode('utf-8', errors='replace')
+    except Exception as e:
+        print(f"  ERROR TOR {url}: {e}")
+        return None
+
+def _tor_title(name):
+    """'la rubia de kennedy' -> 'La Rubia de Kennedy' (la API da todo en minúsculas)."""
+    words = (name or '').split()
+    return ' '.join(w if any(c.isupper() for c in w[1:]) else
+                    (w.lower() if i and w.lower() in _TOR_MINUS else w[:1].upper() + w[1:])
+                    for i, w in enumerate(words))
+
+def get_tor_bloques():
+    """[{key, title, editions:[{slug, title}]}] en el orden del sitio (más nueva primero)."""
+    global cache_tor_bloques
+    if cache_tor_bloques is not None:
+        return cache_tor_bloques
+    html = _tor_get(TOR_VIEW)
+    sel = BeautifulSoup(html or '', 'html.parser').select_one('#filter-edition')
+    if not sel:
+        return []                           # sin cache: se reintenta al reabrir
+    out = {k: {'key': k, 'title': t, 'editions': []} for k, t, _ in TOR_BLOQUES}
+    out['otros'] = {'key': 'otros', 'title': 'Otros', 'editions': []}
+    for opt in sel.select('option[value]'):
+        slug, label = opt['value'].strip(), ' '.join(opt.get_text(' ').split())
+        if not slug or slug == 'todas' or not TOR_SLUG.fullmatch(slug):
+            continue
+        m = re.match(r'(\d+) - (?:IMP\s*-?\s*)?(.+)', label)
+        if m:
+            key, title = 'imp', f"{m.group(1)} · {m.group(2).replace('_', ' ')}"
+        else:
+            pre, _, rest = label.partition(' - ')
+            key = next((k for k, _, p in TOR_BLOQUES if p and pre in p), 'otros')
+            title = re.sub(r'\s+(FX|LBF)$', '', rest) if key != 'otros' else label
+        out[key]['editions'].append({'slug': slug, 'title': title})
+    cache_tor_bloques = [b for b in out.values() if b['editions']]
+    return cache_tor_bloques
+
+def _tor_edid_key(edid):
+    """'038' < '038a' < '100' < 'P01': números primero, en orden numérico."""
+    m = re.match(r'(\d+)(.*)', edid or '')
+    return (0, int(m.group(1)), m.group(2)) if m else (1, 0, edid or '')
+
+def get_tor_edition(slug):
+    """Cartas de una edición agrupadas por tipo (Aliado, Talismán…), por número."""
+    if slug in cache_tor:
+        return cache_tor[slug]
+    raw = _tor_get(f"{TOR_API}/edition/{urllib.parse.quote(slug)}")
+    try:
+        d = json.loads(raw or '')
+    except ValueError:
+        return None
+    if d.get('status') != 'OK':
+        return None
+    types = {t['id']: t['name'] for t in d.get('types') or []}
+    rars  = {r['id']: r['name'] for r in d.get('rarities') or []}
+    groups = {}
+    for c in d.get('cards') or []:
+        edid, name = c.get('edid') or '', _tor_title(c.get('name'))
+        tname = types.get(c.get('type'), 'Otros')
+        g = groups.setdefault(tname, {'name': tname, 'order': int(c.get('type') or 99), 'images': []})
+        url = f"{TOR_IMG}/{c.get('ed_edid')}/{edid}.png"
+        g['images'].append({
+            'url':      url,
+            'thumb':    url,                # /api/proxy-image la achica (el PNG pesa ~1 MB)
+            'alt':      f"{edid} {name}"[:60],
+            'filename': f"{edid} - {name} · {rars.get(c.get('rarity'), '')}".strip(' ·'),
+            'dlname':   re.sub(r'[<>:"/\\|?*\x00-\x1f]', '', f"{edid} - {name}.png"),
+            'post_url': f"https://tor.myl.cl/carta/{c.get('ed_slug')}/{c.get('slug')}",
+            'edid':     edid,
+        })
+    out = sorted(groups.values(), key=lambda g: (g['order'], g['name']))
+    for g in out:
+        g['images'].sort(key=lambda i: _tor_edid_key(i.pop('edid')))
+        del g['order']
+    ed = d.get('edition') or {}
+    res = {'title': ed.get('title') or slug, 'release': ed.get('date_release'), 'groups': out}
+    cache_tor[slug] = res
+    print(f"  TOR '{slug}': {sum(len(g['images']) for g in out)} cartas en {len(out)} tipos")
+    return res
+
+# Miniaturas de las cartas de TOR (PNG ~1 MB c/u): en memoria, acotadas
+_tor_thumbs, _TOR_THUMBS_MAX = {}, 1500
+
+def _tor_thumb(body):
+    from PIL import Image
+    with Image.open(io.BytesIO(body)) as im:
+        im.thumbnail((320, 460))
+        if im.mode not in ('RGB', 'RGBA'):
+            im = im.convert('RGBA')
+        out = io.BytesIO()
+        im.save(out, 'WEBP', quality=80)
+        return out.getvalue()
+
 def _read_body(r):
     """Cuerpo de una respuesta urllib, descomprimido si viene con gzip (CDN Bsale)."""
     data = r.read()
@@ -573,6 +689,14 @@ def get_images_from_post(post_url):
     return images
 
 # ── RUTAS ─────────────────────────────────────────────────────────────────────
+
+@app.before_request
+def _arrancar_sync():
+    # En la 1ª petición y NO al importar: Render corre gunicorn con --preload, así que
+    # un hilo creado al importar nace en el proceso maestro y muere en el fork; el
+    # worker heredaba syncing=True y el lock tomado, y el catálogo no avanzaba nunca.
+    if MYL_SYNC:
+        catalog.start()
 
 @app.before_request
 def _modo_publico():
@@ -776,10 +900,20 @@ def proxy_image():
     img_url = request.args.get('url', '')
     if not _host_ok(img_url):
         return '', 400
+    is_tor = img_url.startswith(TOR_IMG + '/')
+    if is_tor and img_url in _tor_thumbs:
+        return send_file(io.BytesIO(_tor_thumbs[img_url]), mimetype='image/webp', max_age=86400)
     try:
         req = urllib.request.Request(img_url, headers=HEADERS)
-        with urllib.request.urlopen(req, timeout=10) as r:
-            return send_file(io.BytesIO(_read_body(r)), mimetype=r.headers.get('Content-Type', 'image/jpeg'))
+        with urllib.request.urlopen(req, timeout=20 if is_tor else 10) as r:
+            body = _read_body(r)
+            if is_tor:
+                body = _tor_thumb(body)
+                if len(_tor_thumbs) >= _TOR_THUMBS_MAX:
+                    _tor_thumbs.pop(next(iter(_tor_thumbs)))
+                _tor_thumbs[img_url] = body
+                return send_file(io.BytesIO(body), mimetype='image/webp', max_age=86400)
+            return send_file(io.BytesIO(body), mimetype=r.headers.get('Content-Type', 'image/jpeg'))
     except:
         return '', 500
 
@@ -807,6 +941,20 @@ def api_gorila_locate():
             if any(i['post_url'] == target for i in g['images']):
                 return jsonify({'success': True, 'slug': c['slug'], 'group': g['name']})
     return jsonify({'success': False, 'error': 'Producto no encontrado en ninguna colección'}), 404
+
+@app.route('/api/tor/bloques')
+def api_tor_bloques():
+    return jsonify({'success': True, 'data': get_tor_bloques()})
+
+@app.route('/api/tor/edition')
+def api_tor_edition():
+    slug = request.args.get('slug', '')
+    if not TOR_SLUG.fullmatch(slug):
+        return jsonify({'success': False, 'error': 'slug invalido'}), 400
+    data = get_tor_edition(slug)
+    if data is None:
+        return jsonify({'success': False, 'error': 'Edición no encontrada en api.myl.cl'}), 404
+    return jsonify({'success': True, 'data': data})
 
 @app.route('/api/serena/bloques')
 def api_serena_bloques():
@@ -1834,14 +1982,71 @@ def fb():
 def _fb_slug(value):
     return re.sub(r'[^A-Za-z0-9._-]', '', value or '') or 'CartotecaMyL'
 
+# Mapa persistente por pagina (albumes + fotos de cada album) en
+# fb_<page>/_mapa.json: leer el catalogo de Facebook tarda (scroll en navegador),
+# asi que se guarda y solo se vuelve a leer con "recargar". Vive aqui y no en
+# fb_service para no arrancar Playwright cuando basta con el mapa.
+FB_DIR = Path(__file__).resolve().parent
+_fb_map_lock = threading.Lock()
+
+def _fb_map_path(page):
+    return FB_DIR / f'fb_{page}' / '_mapa.json'
+
+def _fb_map_load(page):
+    try:
+        return json.loads(_fb_map_path(page).read_text(encoding='utf-8'))
+    except (OSError, ValueError):
+        return {'albums': None, 'photos': {}}
+
+def _fb_map_store(page, kind, data, folder=None):
+    with _fb_map_lock:
+        m = _fb_map_load(page)
+        entry = {'updated': datetime.now().isoformat(timespec='seconds'), 'data': data}
+        if kind == 'albums':
+            m['albums'] = entry
+        else:
+            # 'saved' es estado del disco, se recalcula al servir
+            entry['data'] = [{k: v for k, v in p.items() if k != 'saved'} for p in data]
+            m.setdefault('photos', {})[folder] = entry
+        path = _fb_map_path(page)
+        path.parent.mkdir(parents=True, exist_ok=True)
+        tmp = path.with_suffix('.tmp')
+        tmp.write_text(json.dumps(m, ensure_ascii=False), encoding='utf-8')
+        os.replace(tmp, path)
+    return entry
+
+def _fb_thumbs_expired(photos):
+    """Las miniaturas de fbcdn llevan oe=<hex epoch> de vencimiento."""
+    now = time.time()
+    for p in photos:
+        m = re.search(r'[?&]oe=([0-9A-Fa-f]+)', p.get('thumb') or '')
+        if m and int(m.group(1), 16) < now:
+            return True
+    return False
+
+def _fb_mark_saved(page, folder, photos):
+    """Igual que fb_service.mark_saved, sin importar Playwright."""
+    d = FB_DIR / f'fb_{page}' / folder
+    saved = {f.stem.rsplit('_', 1)[-1] for f in d.glob('*.jpg')} if d.exists() else set()
+    for p in photos:
+        p['saved'] = p['fbid'] in saved
+
 @app.route('/api/fb/albums')
 def api_fb_albums():
     page = _fb_slug(request.args.get('page'))
     key = ('albums', page)
+    if request.args.get('cached') and key not in cache_fb:
+        entry = _fb_map_load(page).get('albums')     # sin mapa -> lista vacia, no abre Facebook
+        return jsonify({'success': True, 'data': entry['data'] if entry else [],
+                        'updated': entry['updated'] if entry else ''})
     try:
-        if key not in cache_fb or request.args.get('refresh'):
-            cache_fb[key] = fb().run(fb().list_albums(page))
-        return jsonify({'success': True, 'data': cache_fb[key]})
+        if request.args.get('refresh') or key not in cache_fb:
+            entry = None if request.args.get('refresh') else _fb_map_load(page).get('albums')
+            if not entry:
+                entry = _fb_map_store(page, 'albums', fb().run(fb().list_albums(page)))
+            cache_fb[key] = entry
+        entry = cache_fb[key]
+        return jsonify({'success': True, 'data': entry['data'], 'updated': entry['updated']})
     except Exception as e:
         return jsonify({'success': False, 'error': str(e)}), 500
 
@@ -1854,11 +2059,16 @@ def api_fb_photos():
         return jsonify({'success': False, 'error': 'Parametros invalidos'}), 400
     key = ('photos', page, folder)
     try:
-        if key not in cache_fb or request.args.get('refresh'):
-            cache_fb[key] = fb().run(fb().list_photos(page, href, folder))
-        photos = cache_fb[key]
-        fb().mark_saved(page, folder, photos)
-        return jsonify({'success': True, 'data': photos})
+        if request.args.get('refresh') or key not in cache_fb:
+            entry = None if request.args.get('refresh') else _fb_map_load(page).get('photos', {}).get(folder)
+            if not entry:
+                entry = _fb_map_store(page, 'photos', fb().run(fb().list_photos(page, href, folder)), folder)
+            cache_fb[key] = entry
+        entry = cache_fb[key]
+        photos = entry['data']
+        _fb_mark_saved(page, folder, photos)
+        return jsonify({'success': True, 'data': photos, 'updated': entry['updated'],
+                        'thumbs_expired': _fb_thumbs_expired(photos)})
     except Exception as e:
         return jsonify({'success': False, 'error': str(e)}), 500
 
